@@ -1,0 +1,63 @@
+# The words that are counted in your prompts. Nothing else is read out of them.
+# One word a line: what the film shows, then other spellings (regular expressions, lower case).
+# Add your own, also in your language. Delete what you do not want to see in a story.
+thanks | thank you | thank u | thx | tnx | ty | thansk | thnaks
+please | pls | plz
+sorry
+hey | heyy+
+hi | hello
+ok | okay | okey
+cool
+nice
+good
+great
+perfect
+amazing | awesome
+beautiful
+exactly
+wow
+wtf
+ugh | argh+
+omg
+lol | lmao
+haha | (?:ha){2,}h?
+hmm | hm+
+damn
+man
+bro | bruh
+dude
+lesgo | le[st]+s? ?go+ | let['’]?s go+
+lfg
+stuff
+i mean
+basically
+actually
+literally
+maybe
+simple
+fast | faster | quick | quickly
+slow
+again
+still
+why
+wait
+stop
+continue
+fix
+broken
+wrong
+bug | bugs
+error | errors
+test | tests
+ship
+deploy
+commit
+push
+merge
+refactor
+undo | revert
+delete | remove
+explain
+better
+best
+clean

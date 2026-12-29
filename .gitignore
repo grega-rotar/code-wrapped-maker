@@ -1,0 +1,7 @@
+node_modules
+build/
+out/
+stats.json
+!example/stats.json
+__pycache__/
+*.wav

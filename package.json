@@ -1,0 +1,12 @@
+{
+  "name": "code-wrapped-maker",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22.19" },
+  "scripts": { "build": "python3 combine.py && node build.mjs" },
+  "devDependencies": {
+    "@fontsource-variable/anybody": "^5.0.0 || ^6.0.0",
+    "gsap": "3.15.1",
+    "hyperframes": "0.10.80"
+  }
+}

@@ -1,0 +1,123 @@
+name: Make the video
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  HYPERFRAMES_NO_TELEMETRY: "1"
+  END_OF_FILM: "50"
+  MUSIC_START: "0" # for your own track: the second where it starts
+
+jobs:
+  # The film is cut into parts of 3 seconds and every part has its own runner.
+  part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    outputs:
+      lock: ${{ steps.lock.outputs.hash }}
+    strategy:
+      matrix:
+        start: [0, 3, 6, 9, 12, 15, 18, 21, 24, 27, 30, 33, 36, 39, 42, 45, 48]
+    steps:
+      - uses: actions/checkout@v7
+      - id: lock
+        run: echo "hash=${{ hashFiles('package-lock.json') }}" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/hyperframes
+            ~/.cache/ffmpeg
+          key: tools-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npm ci --no-audit --no-fund
+      - name: FFmpeg, kept in the cache (apt takes 20 seconds and sometimes hangs)
+        run: |
+          if [ ! -x ~/.cache/ffmpeg/ffprobe ]; then
+            npm i --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/ff" @ffmpeg-installer/linux-x64@4.1.0 @ffprobe-installer/linux-x64@5.2.0
+            mkdir -p ~/.cache/ffmpeg && cp "$RUNNER_TEMP"/ff/node_modules/@ffmpeg-installer/linux-x64/ffmpeg "$RUNNER_TEMP"/ff/node_modules/@ffprobe-installer/linux-x64/ffprobe ~/.cache/ffmpeg/
+            chmod +x ~/.cache/ffmpeg/*
+          fi
+          echo "$HOME/.cache/ffmpeg" >> "$GITHUB_PATH"
+      - run: npx hyperframes browser ensure
+      - run: python3 combine.py && node build.mjs
+      - name: Render this part
+        env:
+          START: ${{ matrix.start }}
+        run: |
+          end=$((START + 3)); [ "$END_OF_FILM" -gt "$end" ] && to=(--end "$end") || to=()
+          npx hyperframes render build --quality delivery --no-best-effort --quiet --start "$START" "${to[@]}" -o "$(printf 'part-%02d.mp4' "$START")"
+        shell: bash
+      - uses: actions/upload-artifact@v7
+        with:
+          name: part-${{ matrix.start }}
+          path: part-*.mp4
+          retention-days: 1
+          if-no-files-found: error
+
+  film:
+    needs: part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 6
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.13" }
+      - run: |
+          npm ci --no-audit --no-fund & npm=$!
+          pip install -q numpy==2.3.5
+          wait $npm
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cache/hyperframes
+            ~/.cache/ffmpeg
+          key: tools-${{ runner.os }}-${{ needs.part.outputs.lock }}
+      - name: FFmpeg, kept in the cache (apt takes 20 seconds and sometimes hangs)
+        run: |
+          if [ ! -x ~/.cache/ffmpeg/ffprobe ]; then
+            npm i --silent --no-audit --no-fund --prefix "$RUNNER_TEMP/ff" @ffmpeg-installer/linux-x64@4.1.0 @ffprobe-installer/linux-x64@5.2.0
+            mkdir -p ~/.cache/ffmpeg && cp "$RUNNER_TEMP"/ff/node_modules/@ffmpeg-installer/linux-x64/ffmpeg "$RUNNER_TEMP"/ff/node_modules/@ffprobe-installer/linux-x64/ffprobe ~/.cache/ffmpeg/
+            chmod +x ~/.cache/ffmpeg/*
+          fi
+          echo "$HOME/.cache/ffmpeg" >> "$GITHUB_PATH"
+      - uses: actions/download-artifact@v8
+        with: { pattern: part-*, merge-multiple: true }
+      - name: Join the parts
+        run: |
+          ls part-*.mp4 | sort | sed "s/.*/file '&'/" > parts.txt; cat parts.txt
+          ffmpeg -v error -f concat -safe 0 -i parts.txt -c copy -movflags +faststart picture.mp4
+          read -r w h frames < <(ffprobe -v error -count_frames -select_streams v:0 -show_entries stream=width,height,nb_read_frames -of csv=p=0 picture.mp4 | tr ',' ' '; echo)
+          echo "$w x $h, $frames frames"
+          test "$w $h" = "1080 1920" && test "$frames" -ge 1518 && test "$frames" -le 1519
+      - name: Put the sound under it
+        run: |
+          python3 combine.py && node build.mjs
+          python3 sound.py build/cues.json sound.wav
+          mkdir -p out
+          ffmpeg -v error -i picture.mp4 -i sound.wav -map 0:v -map 1:a -c:v copy -c:a aac -b:a 256k -movflags +faststart out/code-wrapped.mp4
+          ffmpeg -v error -ss 50 -i picture.mp4 -frames:v 1 out/last-screen.png
+          loud=$(ffmpeg -hide_banner -nostats -i out/code-wrapped.mp4 -vn -af ebur128 -f null - 2>&1 | awk '/I:/{v=$2} END{print v}')
+          echo "Loudness: $loud LUFS"
+          awk -v l="$loud" 'BEGIN{exit !(l > -17 && l < -11)}' || { echo "::error::The video has no proper sound"; exit 1; }
+      - name: Put it in the release "video"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view video >/dev/null 2>&1 || gh release create video --title "Your Code Wrapped" --notes "code-wrapped.mp4 is the video with sound, 1080 x 1920, for a story. last-screen.png is its last screen."
+          gh release upload video out/code-wrapped.mp4 out/last-screen.png --clobber
+          echo "## [Download your video]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/video/code-wrapped.mp4)" >> "$GITHUB_STEP_SUMMARY"
