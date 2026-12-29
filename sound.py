@@ -289,12 +289,13 @@ def samples(raw):
     return np.frombuffer(raw, np.float32).reshape(-1, 2).astype(float)
 def loudness(x):
     """Integrated loudness (LUFS) and true peak (dBTP)."""
-    log = ffmpeg("-af", "ebur128=framelog=quiet:peak=true", "-f", "null", "-", data=x).stderr.decode()
+    log = ffmpeg("-af", "ebur128=framelog=verbose:peak=true", "-f", "null", "-", data=x).stderr.decode()
     return [float(v) for v in re.findall(r"(?:I|Peak):\s*(\S+) (?:LUFS|dBFS)", log[log.rindex("Summary:"):])]
 def limit(x, ceiling):
     """Catches the peaks between the samples too (works at 4x the rate)."""
-    chain = f"aresample={4 * RATE},alimiter=limit={10 ** (ceiling / 20):.4f}:attack=3:release=60:level=false:latency=true,aresample={RATE}"
-    return samples(ffmpeg("-af", chain, "-f", "f32le", "-", data=x).stdout)
+    chain = f"aresample={4 * RATE},alimiter=limit={10 ** (ceiling / 20):.4f}:attack=3:release=60:level=false,aresample={RATE}"
+    late = round(0.003 * RATE)  # the limiter gives the sound back this many samples later (its attack)
+    return samples(ffmpeg("-af", chain, "-f", "f32le", "-", data=np.pad(x, ((0, late), (0, 0)))).stdout)[late:]
 def step_back(level, start, end, gain, down=0.03, up=0.25):
     """Lowers "level" to "gain" between start and end, with smooth sides."""
     a, b = max(0, int((start - down) * RATE)), min(len(level), int((end + up) * RATE))
